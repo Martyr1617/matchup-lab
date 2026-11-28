@@ -81,7 +81,9 @@ def should_skip(event, age_seconds):
     age = int(age_seconds)
     if age < 0:
         return False
-    if event == 'schedule':
+    # A push of this workflow is the spare starter too. The merge that lands
+    # the chain starts the first run; later pushes rebuild only if it has stalled.
+    if event in {'schedule', 'push'}:
         return age < RESTART_AFTER
     return age < DISPATCH_SKIP
 
