@@ -36,7 +36,9 @@ def test_monday_thursday_and_saturday_windows():
 
 def test_a_cron_does_not_rebuild_while_the_chain_is_keeping_up():
     assert sched.should_skip('schedule', 20 * 60)
+    assert sched.should_skip('push', 20 * 60)
     assert not sched.should_skip('schedule', 50 * 60)
+    assert not sched.should_skip('push', 50 * 60)
     assert not sched.should_skip('schedule', None)
     assert sched.should_chain(True) is False
     assert sched.should_chain(False) is True
@@ -91,6 +93,7 @@ def test_workflow_chains_itself_and_keeps_odd_minute_crons():
     assert "cron: '7 * * * *'" in workflow
     assert "cron: '23 * * * *'" in workflow
     assert "cron: '41 * * * *'" in workflow
+    assert 'scripts/refresh_schedule.py' in workflow
     assert 'actions: write' in workflow
     assert 'workflows/refresh.yml/dispatches' in workflow
     assert 'schedule-next' in workflow

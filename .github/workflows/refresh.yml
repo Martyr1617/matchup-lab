@@ -1,5 +1,12 @@
 name: Refresh Matchup Lab data
 on:
+  # A push of this file starts the chain. Merges from the GitHub app can open
+  # a workflow run, and they cannot call workflow_dispatch directly.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/refresh.yml
+      - scripts/refresh_schedule.py
   schedule:
     # Spare starters. GitHub drops most of these, so they only rebuild when the
     # self-dispatch chain below has been quiet for about 50 minutes. Odd minutes
