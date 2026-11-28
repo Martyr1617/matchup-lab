@@ -5,8 +5,11 @@ name: Matchup Lab health check
 on:
   schedule:
     # 13:55 UTC is 6:55 AM Pacific Daylight Time, and 5:55 AM Pacific Standard
-    # Time after the first Sunday in November. GitHub schedules are UTC only.
+    # Time after the first Sunday in November. GitHub schedules are UTC only,
+    # and a single daily cron is often dropped, so 21:17 UTC is a second chance.
+    # The 3-hour refresh gap is unchanged. A clean run still closes the issue.
     - cron: '55 13 * * *'
+    - cron: '17 21 * * *'
   workflow_dispatch:
     inputs:
       simulate:
