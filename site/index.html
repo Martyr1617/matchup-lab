@@ -48,9 +48,9 @@
   if (splashOff) root.setAttribute('data-splash', 'off');
 })();
 </script>
-<script src="chants.js?v=0bc39a6fb0"></script>
-<link rel="stylesheet" href="styles.css?v=0bc39a6fb0" />
-<link rel="stylesheet" href="themes.css?v=0bc39a6fb0" />
+<script src="chants.js?v=177073584d"></script>
+<link rel="stylesheet" href="styles.css?v=177073584d" />
+<link rel="stylesheet" href="themes.css?v=177073584d" />
 </head>
 <body>
 <div id="splash" class="splash">
@@ -143,6 +143,7 @@
     <button class="tab" data-view="trade" type="button">Trade</button>
     <button class="tab" data-view="player" type="button" id="playerTab" disabled>Player</button>
     <button class="tab" data-view="compare" type="button">Compare</button>
+    <button class="tab" data-view="weather" type="button">Weather</button>
     <button class="tab" data-view="defense" type="button">Defenses</button>
     <button class="tab" data-view="method" type="button">How it works</button>
   </nav>
@@ -244,6 +245,17 @@
         </section>
       </div>
       <div id="tradeResult" class="trade-result" aria-live="polite"></div>
+    </section>
+
+    <!-- WEATHER -->
+    <section class="view" id="view-weather" hidden>
+      <div class="view-head">
+        <div>
+          <h1 class="page-title">Weather · <span id="wxWeekLabel">This week</span></h1>
+          <p class="sub" id="wxSub">Kickoff forecast for every game. Covered stadiums are left alone.</p>
+        </div>
+      </div>
+      <div id="wxList" class="wx-list" aria-live="polite"></div>
     </section>
 
     <!-- DEFENSE -->
@@ -404,17 +416,17 @@
   </div>
 </div>
 
-<script>window.ML_VER="0bc39a6fb0";</script>
-<script src="chart.umd.min.js?v=0bc39a6fb0"></script>
-<script src="lineup.js?v=0bc39a6fb0"></script>
-<script src="waiver.js?v=0bc39a6fb0"></script>
-<script src="winprob.js?v=0bc39a6fb0"></script>
-<script src="team.js?v=0bc39a6fb0"></script>
-<script src="glossary.js?v=0bc39a6fb0"></script>
-<script src="priors.js?v=0bc39a6fb0"></script>
-<script src="model.js?v=0bc39a6fb0"></script>
-<script src="trade.js?v=0bc39a6fb0"></script>
-<script src="app.js?v=0bc39a6fb0"></script>
+<script>window.ML_VER="177073584d";</script>
+<script src="chart.umd.min.js?v=177073584d"></script>
+<script src="lineup.js?v=177073584d"></script>
+<script src="waiver.js?v=177073584d"></script>
+<script src="winprob.js?v=177073584d"></script>
+<script src="team.js?v=177073584d"></script>
+<script src="glossary.js?v=177073584d"></script>
+<script src="priors.js?v=177073584d"></script>
+<script src="model.js?v=177073584d"></script>
+<script src="trade.js?v=177073584d"></script>
+<script src="app.js?v=177073584d"></script>
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
 </script>
