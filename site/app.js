@@ -365,7 +365,9 @@
     'Lucas Oil Stadium': [39.7601, -86.1639, 'retract'], 'AT&T Stadium': [32.7473, -97.0945, 'retract'], 'Reliant Stadium': [29.6847, -95.4107, 'retract'],
     'NRG Stadium': [29.6847, -95.4107, 'retract'], 'Wembley Stadium': [51.556, -0.2796, 'open'], 'Tottenham Hotspur Stadium': [51.6043, -0.0664, 'open'],
     'Maracana Stadium': [-22.9121, -43.2302, 'open'], 'Estadio Banorte': [19.3029, -99.1505, 'open'], 'Bernabeu': [40.4531, -3.6883, 'retract'],
-    'FC Bayern Munich Stadium': [48.2188, 11.6247, 'open'], 'Stade de France': [48.9245, 2.3602, 'open'], 'Melbourne Cricket Ground': [-37.82, 144.9834, 'open'],
+    // Allianz Arena's field is open. nflverse marks this stadium as a dome; that tag is wrong.
+    'FC Bayern Munich Stadium': [48.2188, 11.6247, 'open'], 'Allianz Arena': [48.2188, 11.6247, 'open'],
+    'Stade de France': [48.9245, 2.3602, 'open'], 'Melbourne Cricket Ground': [-37.82, 144.9834, 'open'],
   };
   function stadiumOf(g) { return STADIUMS[g.stadium] || null; }
   function kickoffUTC(g) {
@@ -381,7 +383,7 @@
   async function loadWeather(week) {
     if (state.wxWeeks[week]) return;
     state.wxWeeks[week] = 'loading';
-    const games = (state.data.schedule[week] || []).filter(g => g.home_score == null);
+    const games = state.data.schedule[week] || [];
     const now = Date.now(), horizon = now + 15.5 * 864e5;
     const todo = [];
     for (const g of games) {
@@ -390,7 +392,8 @@
       if (st[2] !== 'open') { state.wx[g.id] = { status: 'indoor', roof: st[2] }; continue; }
       const k = kickoffUTC(g);
       if (k.getTime() > horizon) { state.wx[g.id] = { status: 'later' }; continue; }
-      if (k.getTime() + 4 * 36e5 < now) continue;
+      // Keep the kickoff hour for the whole slate, including games already played this week.
+      if (k.getTime() + 4 * 864e5 < now) { if (!state.wx[g.id]) state.wx[g.id] = { status: 'past' }; continue; }
       todo.push({ g, st, k });
     }
     if (todo.length) {
@@ -435,6 +438,92 @@
     const sky = WX_CODES[w.code] || '';
     const rain = w.pop >= 30 && (w.precip > 0.01 || w.snow > 0) ? ` · ${Math.round(w.pop)}% ${w.snow > 0.1 ? 'snow' : 'rain'}` : '';
     return `${Math.round(w.temp)}°F · ${sky ? sky + ' · ' : ''}${Math.round(w.wind)} mph wind${rain}`;
+  }
+  function precipKind(w) {
+    if (!w || w.status !== 'ok') return '—';
+    if (w.snow >= 0.05) return 'Snow';
+    const rainy = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(w.code) || w.precip >= 0.01;
+    if (rainy) return w.temp <= 32 ? 'Freezing rain' : 'Rain';
+    if (w.pop >= 30) return 'Rain possible';
+    return 'None';
+  }
+  function fmtKickLocal(g) {
+    const k = kickoffUTC(g);
+    if (!k || Number.isNaN(k.getTime())) return fmtKick(g);
+    const local = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(k);
+    const tz = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(k).find(p => p.type === 'timeZoneName');
+    return `${local}${tz ? ' ' + tz.value : ''}`;
+  }
+  function roofLabel(roof) {
+    if (roof === 'dome') return 'Dome';
+    if (roof === 'retract') return 'Retractable roof';
+    if (roof === 'open') return 'Outdoor';
+    return 'Stadium';
+  }
+  function renderWeather() {
+    const week = state.week;
+    const label = $('#wxWeekLabel');
+    if (label) label.textContent = `Week ${week}`;
+    loadWeather(week);
+    const games = (state.data.schedule[week] || []).slice().sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+    const host = $('#wxList');
+    const sub = $('#wxSub');
+    if (!host) return;
+    if (!games.length) {
+      host.innerHTML = '<p class="sub">No games on this week’s slate.</p>';
+      if (sub) sub.textContent = 'Kickoff forecast for every game. Covered stadiums are left alone.';
+      return;
+    }
+    const describe = window.MLModel && window.MLModel.describeWeather;
+    const cards = games.map(g => {
+      const st = stadiumOf(g);
+      const roof = st ? st[2] : null;
+      const w = state.wx[g.id];
+      const adj = window.MLModel.weatherAdj(g, state.wx);
+      const flagged = adj.tags.length > 0;
+      const when = fmtKickLocal(g);
+      const et = fmtKick(g);
+      let body;
+      if (!st) body = '<p class="wx-note">This stadium is not in the forecast list yet.</p>';
+      else if (!w || state.wxWeeks[week] === 'loading') body = '<p class="wx-note">Loading the kickoff forecast…</p>';
+      else if (w.status === 'indoor') {
+        const kind = w.roof === 'retract' ? 'Retractable roof, treated as covered' : 'Dome';
+        body = `<p class="wx-note">${kind}. The model does not adjust a covered game.</p>`;
+      } else if (w.status === 'later') body = '<p class="wx-note">The forecast is not out yet. Open-Meteo publishes about 15 days ahead.</p>';
+      else if (w.status === 'past') body = '<p class="wx-note">This game is outside the forecast window.</p>';
+      else if (w.status !== 'ok') body = '<p class="wx-note">The forecast did not load. The projection is using the calm line until it does.</p>';
+      else {
+        const sky = WX_CODES[w.code] || '—';
+        const flags = adj.tags.map(t => `<span class="wx-flag">${esc(t)}</span>`).join('');
+        const note = describe ? describe(adj) : (flagged ? adj.tags.join(', ') : 'No weather adjustment.');
+        body = `${flags ? `<div class="wx-flags">${flags}</div>` : ''}
+          <dl class="wx-stats">
+            <div><dt>Temperature</dt><dd>${Math.round(w.temp)}°F</dd></div>
+            <div><dt>Wind</dt><dd>${Math.round(w.wind)} mph</dd></div>
+            <div><dt>Gusts</dt><dd>${Math.round(w.gust)} mph</dd></div>
+            <div><dt>Precipitation</dt><dd>${Math.round(w.pop)}% ${esc(precipKind(w))}</dd></div>
+            <div><dt>Conditions</dt><dd>${esc(sky)}</dd></div>
+          </dl>
+          <p class="wx-note">${esc(note)}</p>`;
+      }
+      return `<article class="wx-card${flagged ? ' flagged' : ''}">
+        <div class="wx-card-top">
+          <div>
+            <div class="wx-match">${esc(tn(g.away))} at ${esc(tn(g.home))}</div>
+            <div class="wx-when">${esc(when)}</div>
+            <div class="wx-when">${esc(et)}</div>
+            <div class="wx-place">${esc(g.stadium || 'Stadium TBD')}</div>
+          </div>
+          <div class="wx-roof">${esc(roofLabel(roof))}</div>
+        </div>
+        ${body}
+      </article>`;
+    });
+    const nFlag = games.filter(g => window.MLModel.weatherAdj(g, state.wx).tags.length).length;
+    if (sub) sub.textContent = nFlag
+      ? `${nFlag} game${nFlag === 1 ? '' : 's'} with a fantasy weather flag. Wind over 15 mph, rain, snow, and cold at or below 20°F change the projection.`
+      : 'Kickoff forecast for every game. Wind over 15 mph, rain, snow, and cold at or below 20°F are flagged. Covered stadiums are left alone.';
+    host.innerHTML = cards.join('');
   }
   function weatherChip(g, pr) {
     const txt = weatherText(g); if (!txt) return '';
@@ -1171,8 +1260,9 @@
     if (v === 'compare') renderCompare();
     if (v === 'news') renderNews();
     if (v === 'trade' && window.MLTrade) window.MLTrade.render();
+    if (v === 'weather') renderWeather();
   }
-  function rerender() { if (state.view === 'board') renderBoard(); else if (state.view === 'player' && state.player) renderPlayer(state.player); else if ((state.view === 'team' || state.view === 'live') && window.MLTeam) window.MLTeam.render(); else if (state.view === 'compare') renderCompare(); else if (state.view === 'news') renderNews(); else if (state.view === 'trade' && window.MLTrade) window.MLTrade.render(); }
+  function rerender() { if (state.view === 'board') renderBoard(); else if (state.view === 'player' && state.player) renderPlayer(state.player); else if ((state.view === 'team' || state.view === 'live') && window.MLTeam) window.MLTeam.render(); else if (state.view === 'compare') renderCompare(); else if (state.view === 'news') renderNews(); else if (state.view === 'trade' && window.MLTrade) window.MLTrade.render(); else if (state.view === 'weather') renderWeather(); }
 
   function fillWeeks(preserve) {
     const sel = $('#weekSelect');
@@ -1196,6 +1286,7 @@
     if (state.player) renderPlayer(state.player);
     renderCompare();
     renderNews();
+    renderWeather();
     if (window.MLTrade && window.MLTrade.render) window.MLTrade.render();
     const stamp = $('#genStamp');
     if (stamp && state.data && state.data.meta) stamp.textContent = state.data.meta.generated;

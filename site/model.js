@@ -110,6 +110,19 @@
     return out;
   }
 
+  // Plain-language version of weatherAdj, so the weather page and the
+  // projection use the same cut.
+  function describeWeather(adj) {
+    if (!adj || (adj.pass === 1 && adj.rushAtt === 1 && adj.fl === 1)) return 'No weather adjustment.';
+    const parts = [];
+    const passCut = 1 - adj.pass;
+    if (passCut >= 0.005) parts.push(`passing and receiving about ${Math.round(passCut * 100)}% lower`);
+    const rush = adj.rushAtt - 1;
+    if (rush >= 0.005) parts.push(`rushing attempts about ${Math.round(rush * 100)}% higher`);
+    if (adj.fl > 1) parts.push('fumble risk higher');
+    return parts.length ? `Model: ${parts.join(', ')}.` : 'No weather adjustment.';
+  }
+
   function vegasFor(game, team, week, env) {
     const market = env.market;
     const mk = market && market.week === week ? (market.games || {})[`${game.away}@${game.home}`] : null;
@@ -1006,5 +1019,5 @@
     return n;
   }
 
-  return { SCORING, lgamma, gammaP, makeDist, PREDICTIVE_SPREAD, SNAP_BLEND, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, DOUBTFUL_PLAY, project, fullWorkload, outcomeFloor, hurtStatus, thinRole, regRole, returnerReady, playChance, applyAvailability, gameFor, weatherAdj, vegasFor, propsFor, propMean, boomBust, matchupGrade, normName, blend };
+  return { SCORING, lgamma, gammaP, makeDist, PREDICTIVE_SPREAD, SNAP_BLEND, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, DOUBTFUL_PLAY, project, fullWorkload, outcomeFloor, hurtStatus, thinRole, regRole, returnerReady, playChance, applyAvailability, gameFor, weatherAdj, describeWeather, vegasFor, propsFor, propMean, boomBust, matchupGrade, normName, blend };
 });
