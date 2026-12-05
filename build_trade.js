@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 const { project, SCORING } = require('./site/model');
 const { attachTrade, backtest, ageFromBirth } = require('./site/trade');
 const ESPN_INJURIES = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries';
-const FANTASYCALC = 'https://api.fantasycalc.com/values/current?isDynasty=false&numQbs=1&numTeams=12&ppr=1';
+const FANTASYCALC = 'https://api.fantasycalc.com/values/current?isDynasty=false&numTeams=12&ppr=1';
 
 const TEAM = { LAR: 'LA', OAK: 'LV', WSH: 'WAS', JAC: 'JAX' };
 function normTeam(t) { return TEAM[t] || t || ''; }
@@ -452,18 +452,28 @@ function main() {
     console.log('WARN espn practice unavailable', String(e.message || e).split('\n')[0]);
   }
   const market = {};
-  try {
-    const raw = execFileSync('curl', ['-fsSL', '--retry', '2', '--max-time', '25', FANTASYCALC], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  function readCalc(numQbs) {
+    const raw = execFileSync('curl', ['-fsSL', '--retry', '2', '--max-time', '25', FANTASYCALC + '&numQbs=' + numQbs], { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
     const rows = JSON.parse(raw);
-    let n = 0;
+    const out = {};
     for (const row of rows || []) {
       const player = row && row.player;
       const sl = player && player.sleeperId != null ? String(player.sleeperId) : '';
       if (!sl || !(row.overallRank > 0)) continue;
-      market[sl] = { rank: row.overallRank, posRank: row.positionRank, pos: player.position };
-      n += 1;
+      out[sl] = { rank: row.overallRank, value: row.value || 0 };
     }
-    console.log('fantasycalc redraft', n);
+    return out;
+  }
+  try {
+    const one = readCalc(1);
+    const two = readCalc(2);
+    const ids = new Set([...Object.keys(one), ...Object.keys(two)]);
+    for (const sl of ids) {
+      const a = one[sl] || {};
+      const b = two[sl] || a;
+      market[sl] = { qb1: a.rank || 0, sflex: b.rank || a.rank || 0, rank: a.rank || b.rank || 0, qb1Value: a.value || 0, sflexValue: b.value || a.value || 0 };
+    }
+    console.log('fantasycalc redraft', Object.keys(one).length, 'superflex', Object.keys(two).length);
   } catch (e) {
     console.log('WARN fantasycalc unavailable', String(e.message || e).split('\n')[0]);
   }
