@@ -267,6 +267,8 @@
   // FantasyCalc publishes its own price. Scale that board to 0–100 and
   // mix it into the projection value, then put the top player back at 100.
   // A name the market does not list keeps the projection value.
+  // This mix can lift an injured price above the healthy one. The injury
+  // discount is applied again afterwards so that cannot stick.
   function blendMarketValues(players, market) {
     if (!market) return players;
     for (const mode of QB_MODES) {
@@ -295,6 +297,32 @@
           }
           if (!(max > 0)) continue;
           for (const [pl, v] of mixed) pl.tv.v[key][mode][hi] = publishValue(100 * v / max);
+        }
+      }
+    }
+    return players;
+  }
+
+  // Injured value is the healthy value times the share of remaining
+  // (playoff-weighted) games he is expected to play. A season-ending
+  // absence plays none of them, so the injury-adjusted number is 0.
+  function capInjuredValues(players) {
+    for (const pl of players || []) {
+      const tv = pl && pl.tv;
+      if (!tv || !tv.v || !tv.pre) continue;
+      const long = !!(tv.season || (tv.inj && tv.inj.long));
+      if (!tv.inj && !long) continue;
+      const share = long ? 0 : Math.max(0, Math.min(1, Number(tv.share) || 0));
+      for (const key of SCORINGS) {
+        for (const mode of QB_MODES) {
+          for (let hi = 0; hi < 2; hi++) {
+            const healthy = Number(tv.pre[key][mode][hi]) || 0;
+            const use = long ? 0 : (hi === 0 ? share : dynastyShare(share));
+            const ceiling = healthy * use;
+            const current = Number(tv.v[key][mode][hi]) || 0;
+            // Never raise a value that was already discounted further.
+            tv.v[key][mode][hi] = publishValue(Math.min(current, ceiling));
+          }
         }
       }
     }
@@ -908,6 +936,7 @@
       practice: plan.practice || '',
       lead: !!plan.lead,
     };
+    capInjuredValues([pl]);
     return true;
   }
 
@@ -1235,6 +1264,7 @@
     blendMarketValues(players, opts.market || null);
     blendAdp(players);
     untieTail(players);
+    capInjuredValues(players);
 
     const rankScore = pl => Math.max(pl.tv.v.ppr.qb1[0], pl.tv.v.ppr.qb1[1]);
     const ranked = players.slice().sort((a, b) => (rankScore(b) - rankScore(a)) || (b.tv.ros[0] - a.tv.ros[0]));
@@ -1896,7 +1926,7 @@
     gamesBasis, gameEq, weekWeight, playedShare, dynastyShare, PLAYOFF_WEIGHT, PLAYOFF_EARLY, RETURN_RAMP, DYNASTY_SHORT,
     parseNews, injuryPlan, isLead, applyPractice, sumOutlook, IR_MIN, LONG_DYNASTY,
     ageFromBirth, spearman, adjustSide, gradeGap, analyze, fairer, tierOf, valueOf, attachTrade, backtest, round1,
-    fitAdpCurve, blendValue, blendAdp, blendMarketValues, ADP_WEIGHT, talentRate, marketCurves, marketRank, TALENT_K, MARKET_W, MARKET_W_THIN,
+    fitAdpCurve, blendValue, blendAdp, blendMarketValues, capInjuredValues, ADP_WEIGHT, talentRate, marketCurves, marketRank, TALENT_K, MARKET_W, MARKET_W_THIN,
     ensure, init, render: renderTrade, snapshot, restore,
   };
 });
