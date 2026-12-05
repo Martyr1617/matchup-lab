@@ -59,7 +59,7 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
       - name: Download nflverse + build data.json
         if: steps.gate.outputs.skip != 'true'
-        # refresh.sh rebuilds trade values after the projections.
+        # refresh.sh rebuilds projections, then trade values.
         run: bash refresh.sh
       - name: Sanity check
         if: steps.gate.outputs.skip != 'true'
