@@ -669,6 +669,64 @@ test('ADP can raise a hurt player and cannot cut or pass a healthy baseline', ()
   }
 });
 
+test('an injury never prices a player above his healthy value', () => {
+  const scoring = {
+    ppr: { rec: 1, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },
+    half: { rec: 0.5, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },
+    std: { rec: 0, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },
+  };
+  const comps = { py: 0, ptd: 0, int: 0, ry: 10, rtd: 0.05, rc: 5, rcy: 60, rctd: 0.35, fl: 0, two: 0 };
+  const players = [
+    { id: 'watson', name: 'Christian Watson', pos: 'WR', team: 'GB', g: 11, last_wk: 12, ppr_pg: 12, w: { tg: 7 }, t: {}, sl_inj: { status: 'Questionable', body: 'Concussion' }, ids: { sl: 'w1' } },
+    { id: 'star', name: 'Star Wideout', pos: 'WR', team: 'DAL', g: 12, last_wk: 12, ppr_pg: 22, starter: true, w: { tg: 10 }, t: {}, ids: { sl: 'w2' } },
+    { id: 'gone', name: 'Season End', pos: 'WR', team: 'NYG', g: 4, last_wk: 4, ppr_pg: 16, w: { tg: 8 }, t: {}, sl_inj: { status: 'IR', body: 'Knee - ACL' }, ids: { sl: 'w3' } },
+  ];
+  for (let i = 0; i < 40; i++) {
+    players.push({ id: 'w' + i, name: 'WR ' + i, pos: 'WR', team: 'NYJ', g: 8, last_wk: 12, ppr_pg: 4, w: { tg: 4 }, t: {}, ids: { sl: 'f' + i } });
+  }
+  const pack = {
+    meta: { next_week: 13, last_completed_week: 12, season: 2026 },
+    team_off: { GB: { pts_pg: 24 }, DAL: { pts_pg: 24 }, NYG: { pts_pg: 18 }, NYJ: { pts_pg: 18 } },
+    schedule: { 13: [{ date: '2026-12-06' }] },
+    players,
+  };
+  const market = {
+    w1: { qb1: 25, sflex: 30, rank: 25, qb1Value: 7000, sflexValue: 6500 },
+    w2: { qb1: 1, sflex: 1, rank: 1, qb1Value: 10000, sflexValue: 10000 },
+    w3: { qb1: 40, sflex: 45, rank: 40, qb1Value: 4000, sflexValue: 4000 },
+  };
+  trade.attachTrade(pack, { project: () => ({ comps }), scoring, market });
+  for (const pl of pack.players) {
+    if (!pl.tv || !pl.tv.pre) continue;
+    for (const key of ['ppr', 'half', 'std']) {
+      for (const mode of ['qb1', 'sflex']) {
+        for (let hi = 0; hi < 2; hi++) {
+          const v = pl.tv.v[key][mode][hi];
+          const pre = pl.tv.pre[key][mode][hi];
+          if (pl.tv.inj || pl.tv.season) assert.ok(v <= pre + 1e-9, pl.name + ' ' + key + ' ' + mode + ' ' + v + ' > ' + pre);
+        }
+      }
+    }
+  }
+  const watson = pack.players.find(p => p.id === 'watson').tv;
+  assert.ok(watson.v.ppr.qb1[0] < watson.pre.ppr.qb1[0], watson.v.ppr.qb1[0] + ' vs healthy ' + watson.pre.ppr.qb1[0]);
+  assert.ok(watson.v.ppr.qb1[0] <= watson.pre.ppr.qb1[0] * watson.share + 0.05);
+  const gone = pack.players.find(p => p.id === 'gone').tv;
+  assert.equal(gone.season, true);
+  assert.equal(gone.v.ppr.qb1[0], 0);
+  assert.equal(gone.v.ppr.sflex[0], 0);
+  const lifted = { ppr: { qb1: [40, 30], sflex: [40, 30] }, half: { qb1: [40, 30], sflex: [40, 30] }, std: { qb1: [40, 30], sflex: [40, 30] } };
+  const healthy = { ppr: { qb1: [20, 18], sflex: [20, 18] }, half: { qb1: [20, 18], sflex: [20, 18] }, std: { qb1: [20, 18], sflex: [20, 18] } };
+  const card = { tv: { inj: { st: 'Questionable' }, share: 0.5, season: false, v: JSON.parse(JSON.stringify(lifted)), pre: healthy } };
+  trade.capInjuredValues([card]);
+  assert.equal(card.tv.v.ppr.qb1[0], 10);
+  assert.ok(card.tv.v.ppr.qb1[0] <= card.tv.pre.ppr.qb1[0]);
+  const season = { tv: { inj: { st: 'IR', long: true }, season: true, share: 0, v: JSON.parse(JSON.stringify(lifted)), pre: healthy } };
+  trade.capInjuredValues([season]);
+  assert.equal(season.tv.v.ppr.qb1[0], 0);
+  assert.equal(season.tv.v.ppr.sflex[1], 0);
+});
+
 test('an established RB1 outranks a committee back who has not played', () => {
   const scoring = {
     ppr: { rec: 1, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },

@@ -36,7 +36,7 @@ def test_monday_thursday_and_saturday_windows():
 
 def test_a_cron_does_not_rebuild_while_the_chain_is_keeping_up():
     assert sched.should_skip('schedule', 20 * 60)
-    assert sched.should_skip('push', 20 * 60)
+    assert not sched.should_skip('push', 20 * 60)
     assert not sched.should_skip('schedule', 50 * 60)
     assert not sched.should_skip('push', 50 * 60)
     assert not sched.should_skip('schedule', None)
