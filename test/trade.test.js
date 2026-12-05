@@ -182,15 +182,17 @@ test('playoff weeks count extra and a soon return keeps most of the healthy shar
   assert.equal(trade.RETURN_RAMP, 0.9);
   assert.equal(trade.DYNASTY_SHORT, 0.15);
   assert.equal(trade.weekWeight(6), 1);
-  assert.equal(trade.weekWeight(14), 1.5);
+  assert.equal(trade.weekWeight(14), 1);
+  assert.equal(trade.weekWeight(15), 1.25);
+  assert.equal(trade.weekWeight(16), 1.25);
   assert.equal(trade.weekWeight(17), 1.5);
   assert.equal(trade.weekWeight(18), 1);
   assert.equal(trade.playedShare(6, 0, false), 1);
   assert.equal(trade.playedShare(6, Infinity, false), 0);
   const soon = trade.playedShare(6, 1, true);
-  assert.ok(Math.abs(soon - 13.9 / 15) < 1e-9, 'brown share ' + soon);
+  assert.ok(Math.abs(soon - 12.9 / 14) < 1e-9, 'brown share ' + soon);
   const later = trade.playedShare(6, 4, true);
-  assert.ok(Math.abs(later - 10.9 / 15) < 1e-9, 'week-10 share ' + later);
+  assert.ok(Math.abs(later - 9.9 / 14) < 1e-9, 'week-10 share ' + later);
   assert.ok(later < soon - 0.15);
   const earlyMiss = 1 - trade.playedShare(6, 1, false);
   const playoffMiss = 1 - trade.playedShare(14, 1, false);
@@ -216,7 +218,9 @@ test('IR timelines keep a return and an ACL is a redraft zero', () => {
 
 test('two quiet weeks do not erase a prior WR1', () => {
   const rate = trade.talentRate(13.8, 23, 5, 16.4, false);
-  assert.ok(Math.abs(rate - 16.42) < 0.02, 'rate ' + rate);
+  // Five games at 13.8 against a 23-point prior (weight 4, the gap is large)
+  // then 35 percent of the way to the market pace of 16.4.
+  assert.ok(Math.abs(rate - 17.37) < 0.05, 'rate ' + rate);
   assert.equal(trade.talentRate(13.8, 23, 5, 16.4, true), 13.8);
   assert.equal(trade.talentRate(13.8, 0, 5, 0, false), 13.8);
   assert.equal(trade.tierOf('WR', 6), 'WR1');
@@ -663,6 +667,52 @@ test('ADP can raise a hurt player and cannot cut or pass a healthy baseline', ()
       }
     }
   }
+});
+
+test('an established RB1 outranks a committee back who has not played', () => {
+  const scoring = {
+    ppr: { rec: 1, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },
+    half: { rec: 0.5, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },
+    std: { rec: 0, py: 0.04, ptd: 4, int: -2, ry: 0.1, rtd: 6, rcy: 0.1, rctd: 6, fl: -2, two: 2 },
+  };
+  const star = { py: 0, ptd: 0, int: 0, ry: 70, rtd: 0.45, rc: 3, rcy: 20, rctd: 0.15, fl: 0, two: 0 };
+  const bell = { py: 0, ptd: 0, int: 0, ry: 110, rtd: 0.7, rc: 4, rcy: 30, rctd: 0.25, fl: 0, two: 0 };
+  const bench = { py: 0, ptd: 0, int: 0, ry: 12, rtd: 0.05, rc: 1, rcy: 6, rctd: 0, fl: 0, two: 0 };
+  const players = [
+    { id: 'saquon', name: 'Saquon Barkley', pos: 'RB', team: 'PHI', g: 9, last_wk: 12, ppr_pg: 8.1, starter: true, w: { ca: 14, tg: 3 }, t: {} },
+    { id: 'pacheco', name: 'Isiah Pacheco', pos: 'RB', team: 'DET', g: 0, last_wk: 0, ppr_pg: 15.5, tradeOnly: true, starter: false, w: {}, t: {}, sl_inj: { status: 'IR', body: 'Back' } },
+    { id: 'gibbs', name: 'Jahmyr Gibbs', pos: 'RB', team: 'DET', g: 11, last_wk: 12, ppr_pg: 25, starter: true, w: { ca: 20, tg: 4 }, t: {} },
+  ];
+  for (let i = 0; i < 40; i++) {
+    players.push({ id: 'rb' + i, name: 'Back ' + i, pos: 'RB', team: 'NYJ', g: 8, last_wk: 12, ppr_pg: 3 + i * 0.15, w: { ca: 5, tg: 1 }, t: {} });
+  }
+  const pack = {
+    meta: { next_week: 13, last_completed_week: 12, season: 2026 },
+    team_off: { PHI: { pts_pg: 22 }, DET: { pts_pg: 27 }, NYJ: { pts_pg: 18 } },
+    schedule: { 13: [{ date: '2026-12-06' }] },
+    players,
+  };
+  const project = pl => {
+    if (pl.id === 'saquon') return { comps: star };
+    if (pl.id === 'gibbs') return { comps: bell };
+    if (pl.tradeOnly) return null;
+    return { comps: bench };
+  };
+  trade.attachTrade(pack, {
+    project, scoring,
+    baselines: { saquon: { ppr: 20, half: 18, std: 16, year: 2025 }, pacheco: { ppr: 15.5, half: 14, std: 12, year: 2025 } },
+    espn: { injuries: [{ injuries: [{
+      status: 'IR',
+      shortComment: 'Pacheco was a full participant in practice.',
+      longComment: '',
+      details: { type: 'Back', returnDate: '' },
+      athlete: { displayName: 'Isiah Pacheco' },
+    }] }] },
+  });
+  const saq = pack.players.find(p => p.id === 'saquon').tv.v.ppr.qb1[0];
+  const pac = pack.players.find(p => p.id === 'pacheco').tv.v.ppr.qb1[0];
+  assert.ok(saq > pac, 'Saquon ' + saq + ' vs Pacheco ' + pac);
+  assert.ok(saq > pac * 1.5, 'gap ' + saq + ' vs ' + pac);
 });
 
 test('the trade tab, prefs, and cache name the new script', () => {

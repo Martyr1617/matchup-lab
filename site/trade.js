@@ -20,9 +20,9 @@
      is already served and the player is still on IR, count two more games
      unless a headline says he is practicing or designated to return
      (then one more game) or names a return week.
-     Fantasy playoff weeks 14–17 count 1.5× inside that share, for every
-     player. Week 18 counts once. A bye is not a miss, so a week-14 bye
-     does not cost more than a week-6 bye.
+     Fantasy playoff weeks 15 and 16 count 1.25× and week 17 counts 1.5×
+     inside that share, for every player. Weeks 14 and 18 count once.
+     A bye is not a miss, so a week-14 bye does not cost more than a week-6 bye.
      The first game back from IR, or from a layoff of two games or more,
      counts at 0.90. There is no second discount on top of that.
      A long-term injury (ACL, Achilles, season-ending) plays no games, so
@@ -38,10 +38,12 @@
      teammate with a 10-point prior season or a 14-point current pace, keeps
      that healthy rest-of-season rate. A fill-in workload does not take it.
      A vague injury blurb does not change the timeline.
-     A player with at least two games is shrunk toward the best of his last
-     few full seasons, counting that history as two games, and then moved
-     20 percent of the way toward the points pace implied by his current
-     redraft market rank. One or two quiet weeks do not set the rate alone.
+     A thin sample, or a pace far from his recent full seasons, is shrunk
+     toward that prior. He is then moved toward the points pace implied by
+     his FantasyCalc rank (half the way when he has played fewer than four
+     games, otherwise about a third). A player with no 2026 games who is
+     not the lead back keeps a handcuff share of that prior, not a starter
+     rate. One or two quiet weeks do not set the rate alone.
      The market rank is the FantasyCalc redraft board. A season-ending
      injury stays on the injury timeline.
 
@@ -121,11 +123,13 @@
   // [redraft, dynasty]. Healthy players already sit on the healthy baseline,
   // so the smaller weight usually does not move them.
   const ADP_WEIGHT = { healthy: [0.05, 0.15], hurt: [0.30, 0.35] };
-  // Two games of prior-season pace, then 20 percent of the market-implied pace.
-  // Tuned on 2024–2025: rest-of-season PPR error fell and positional rank held.
+  // Prior weight grows when the sample is thin or the pace is far from
+  // that prior. Market weight is the FantasyCalc pace.
   const TALENT_K = 2;
-  const MARKET_W = 0.2;
+  const MARKET_W = 0.35;
+  const MARKET_W_THIN = 0.5;
   const PLAYOFF_WEIGHT = 1.5;
+  const PLAYOFF_EARLY = 1.25;
   const RETURN_RAMP = 0.9;
   // Share of the redraft haircut that dynasty feels on a short absence.
   const DYNASTY_SHORT = 0.15;
@@ -213,10 +217,26 @@
   // then discounts.
   function talentRate(model, prior, games, expert, longTerm) {
     let rate = num(model);
+    if (longTerm) return rate;
     const n = num(games);
-    if (!longTerm && prior > 0 && n >= 2) rate = (n * rate + TALENT_K * prior) / (n + TALENT_K);
-    if (!longTerm && expert > 0 && n >= 2) rate = (1 - MARKET_W) * rate + MARKET_W * expert;
+    if (prior > 0 && n > 0) {
+      const gap = Math.abs(rate - prior) / prior;
+      const k = n < 2 ? 6 : n < 6 ? 4 : (gap > 0.35 ? 4 : TALENT_K);
+      rate = (n * rate + k * prior) / (n + k);
+    } else if (prior > 0 && n === 0) {
+      rate = prior;
+    }
+    if (expert > 0) {
+      const w = n < 4 ? MARKET_W_THIN : MARKET_W;
+      rate = (1 - w) * rate + w * expert;
+    }
     return rate;
+  }
+
+  function marketRank(row, mode) {
+    if (!row) return 0;
+    if (mode === 'sflex') return row.sflex || row.rank || row.qb1 || 0;
+    return row.qb1 || row.rank || 0;
   }
 
   function marketOf(pl, market) {
@@ -235,12 +255,50 @@
       for (const pl of players || []) {
         const row = marketOf(pl, market);
         const hist = baselines[pl.id] || (pl.ids && baselines[pl.ids.sl]) || null;
-        if (!row || !(row.rank > 0) || !hist || !(hist[key] > 0)) continue;
-        points.push({ adp: row.rank, value: hist[key], hurt: false });
+        const rank = marketRank(row, 'qb1');
+        if (!(rank > 0) || !hist || !(hist[key] > 0)) continue;
+        points.push({ adp: rank, value: hist[key], hurt: false });
       }
       curves[key] = fitAdpCurve(points);
     }
     return curves;
+  }
+
+  // FantasyCalc publishes its own price. Scale that board to 0–100 and
+  // mix it into the projection value, then put the top player back at 100.
+  // A name the market does not list keeps the projection value.
+  function blendMarketValues(players, market) {
+    if (!market) return players;
+    for (const mode of QB_MODES) {
+      let peak = 0;
+      for (const pl of players || []) {
+        const row = marketOf(pl, market);
+        const price = row && (mode === 'sflex' ? (row.sflexValue || row.qb1Value) : row.qb1Value);
+        if (price > peak) peak = price;
+      }
+      if (!(peak > 0)) continue;
+      for (const key of SCORINGS) {
+        for (let hi = 0; hi < 2; hi++) {
+          let max = 0;
+          const mixed = [];
+          for (const pl of players || []) {
+            if (!pl.tv) continue;
+            const row = marketOf(pl, market);
+            const price = row && (mode === 'sflex' ? (row.sflexValue || row.qb1Value) : row.qb1Value);
+            let v = pl.tv.v[key][mode][hi];
+            if (price > 0) {
+              const w = (pl.g || 0) < 6 ? 0.55 : 0.4;
+              v = (1 - w) * v + w * (100 * price / peak);
+            }
+            mixed.push([pl, v]);
+            if (v > max) max = v;
+          }
+          if (!(max > 0)) continue;
+          for (const [pl, v] of mixed) pl.tv.v[key][mode][hi] = publishValue(100 * v / max);
+        }
+      }
+    }
+    return players;
   }
 
   function blendAdp(players) {
@@ -461,7 +519,9 @@
   }
 
   function weekWeight(week) {
-    return week >= 14 && week <= 17 ? PLAYOFF_WEIGHT : 1;
+    if (week === 17) return PLAYOFF_WEIGHT;
+    if (week === 15 || week === 16) return PLAYOFF_EARLY;
+    return 1;
   }
 
   // Share of the weighted remaining slate he actually plays. Missed games
@@ -893,20 +953,26 @@
     const basis = weeks.length;
     const sum = { ppr: 0, half: 0, std: 0 };
     let samples = 0;
+    let wsum = 0;
+    let ptdSum = 0;
     const env = { data };
-    if (!pl || pl.tradeOnly) return { raw: { ppr: 0, half: 0, std: 0 }, games: basis, samples: 0 };
+    const weightTotal = weeks.reduce((s, week) => s + weekWeight(week), 0) || basis;
+    if (!pl || pl.tradeOnly) return { raw: { ppr: 0, half: 0, std: 0 }, games: basis, samples: 0, ptd: 0, weightTotal };
     for (const week of weeks) {
       let pr;
       try { pr = project(pl, week, 'ppr', env); } catch (e) { continue; }
       if (!pr || pr.bye || !pr.comps) continue;
+      const wt = weekWeight(week);
       samples += 1;
-      for (const key of SCORINGS) sum[key] += pointsOf(pr.comps, scoringTable[key]);
+      wsum += wt;
+      ptdSum += num(pr.comps.ptd) * wt;
+      for (const key of SCORINGS) sum[key] += pointsOf(pr.comps, scoringTable[key]) * wt;
     }
     const raw = { ppr: 0, half: 0, std: 0 };
-    if (samples > 0) {
-      for (const key of SCORINGS) raw[key] = (sum[key] / samples) * basis;
+    if (wsum > 0) {
+      for (const key of SCORINGS) raw[key] = (sum[key] / wsum) * basis;
     }
-    return { raw, games: basis, samples };
+    return { raw, games: basis, samples, ptd: wsum ? ptdSum / wsum : 0, weightTotal };
   }
 
   function replacementPoints(rows, slot) {
@@ -1010,6 +1076,12 @@
         rate = { ppr: hist.ppr, half: hist.half, std: hist.std };
         usedBase = true;
       }
+      // A prior-year starter rate is not a role. Zero games and no lead job
+      // is a handcuff price, which is what was pricing an IR committee back
+      // above a veteran RB1.
+      if (!timeline.lead && !pl.starter && (pl.g || 0) < 2 && (pl.tradeOnly || usedBase || !outlook.samples)) {
+        for (const key of SCORINGS) rate[key] *= 0.4;
+      }
       const age = ages[pl.id] != null ? ages[pl.id] : (pl.ids && ages[pl.ids.sl] != null ? ages[pl.ids.sl] : null);
       const role = roleFactor(pl, medians);
       const team = teamFactor(pl, leaguePts, data.team_off);
@@ -1017,11 +1089,11 @@
       if (usedBase) {
         for (const key of SCORINGS) rate[key] *= team;
       }
-      if (!timeline.long && (pl.g || 0) >= 2 && !usedBase) {
+      if (!timeline.long) {
         const row = marketOf(pl, opts.market);
         for (const key of SCORINGS) {
-          const expert = row && mktCurves[key] ? mktCurves[key](row.rank) : 0;
-          const prior = hist && hist[key];
+          const expert = row && mktCurves[key] ? mktCurves[key](marketRank(row, 'qb1')) : 0;
+          const prior = !usedBase && hist ? hist[key] : 0;
           rate[key] = talentRate(rate[key], prior, pl.g || 0, expert, false);
         }
       }
@@ -1039,17 +1111,31 @@
         nxt[key] = nxtFull[key] * (timeline.long ? LONG_DYNASTY : 1);
         if (dyn) dyn[key] = (DYNASTY_ROS * healthy[key] + DYNASTY_NEXT * nxtFull[key]) * LONG_DYNASTY;
       }
-      return { pl, timeline, games: basis, age, ros, nxt, healthy, nxtFull, dyn, rate };
+      return { pl, timeline, games: basis, age, ros, nxt, healthy, nxtFull, dyn, rate, ptd: outlook.ptd || 0 };
     });
+
+    // Superflex leagues in this app score 6 points per passing touchdown.
+    // The 1-QB board stays at 4. The bonus is the extra 2 points, so the
+    // same projection feeds both formats.
+    function passBonus(row, games) {
+      if (!row || row.pl.pos !== 'QB') return 0;
+      return 2 * num(row.ptd) * num(games);
+    }
 
     const blank = () => ({ qb1: [0, 0], sflex: [0, 0] });
     const maxPar = { ppr: blank(), half: blank(), std: blank() };
     const repl = { ppr: { qb1: {}, sflex: {} }, half: { qb1: {}, sflex: {} }, std: { qb1: {}, sflex: {} } };
 
     function measureHealthy(row, key, mode, horizon) {
-      if (horizon === 'dynasty' && row.dyn && row.dyn[key] != null) return row.dyn[key] / LONG_DYNASTY;
-      if (horizon === 'redraft') return row.healthy[key];
-      return DYNASTY_ROS * row.healthy[key] + DYNASTY_NEXT * row.nxtFull[key];
+      let pts;
+      if (horizon === 'dynasty' && row.dyn && row.dyn[key] != null) pts = row.dyn[key] / LONG_DYNASTY;
+      else if (horizon === 'redraft') pts = row.healthy[key];
+      else pts = DYNASTY_ROS * row.healthy[key] + DYNASTY_NEXT * row.nxtFull[key];
+      if (mode === 'sflex') {
+        const games = horizon === 'dynasty' ? SEASON_WEEKS : row.games;
+        pts += passBonus(row, games);
+      }
+      return pts;
     }
 
     for (const row of rows) {
@@ -1146,6 +1232,7 @@
       };
     }
 
+    blendMarketValues(players, opts.market || null);
     blendAdp(players);
     untieTail(players);
 
@@ -1161,8 +1248,9 @@
       }
     }
     data.meta.trade = {
-      v: 7,
+      v: 8,
       playoff: PLAYOFF_WEIGHT,
+      playoffEarly: PLAYOFF_EARLY,
       ramp: RETURN_RAMP,
       top: TOP_N,
       slots: SLOTS,
@@ -1805,10 +1893,10 @@
     SCORINGS, QB_MODES, SLOTS, DYNASTY_ROS, DYNASTY_NEXT, CONSOLIDATION, CONSOLIDATION_CAP, TOP_N, ADP_FIT_N, CURVE_T, AGE_CURVE, PREF,
     curve, scaled,
     missFromText, statusMiss, newsMiss, combineMiss, availability, ageFactor, roleFactor, teamFactor, pointsOf,
-    gamesBasis, gameEq, weekWeight, playedShare, dynastyShare, PLAYOFF_WEIGHT, RETURN_RAMP, DYNASTY_SHORT,
+    gamesBasis, gameEq, weekWeight, playedShare, dynastyShare, PLAYOFF_WEIGHT, PLAYOFF_EARLY, RETURN_RAMP, DYNASTY_SHORT,
     parseNews, injuryPlan, isLead, applyPractice, sumOutlook, IR_MIN, LONG_DYNASTY,
     ageFromBirth, spearman, adjustSide, gradeGap, analyze, fairer, tierOf, valueOf, attachTrade, backtest, round1,
-    fitAdpCurve, blendValue, blendAdp, ADP_WEIGHT, talentRate, marketCurves, TALENT_K, MARKET_W,
+    fitAdpCurve, blendValue, blendAdp, blendMarketValues, ADP_WEIGHT, talentRate, marketCurves, marketRank, TALENT_K, MARKET_W, MARKET_W_THIN,
     ensure, init, render: renderTrade, snapshot, restore,
   };
 });
