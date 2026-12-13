@@ -1361,6 +1361,7 @@
   function sanitizeData(data) {
     const POS = /^(QB|RB|WR|TE)$/, TM = /^[A-Z]{2,3}$/;
     data.players = data.players.filter(p => POS.test(p.pos)).map(p => ({ ...p, team: TM.test(p.team) ? p.team : '' }));
+    if (window.MLModel && window.MLModel.applyChartTeams) window.MLModel.applyChartTeams(data);
     for (const wk in data.schedule) data.schedule[wk] = (data.schedule[wk] || []).filter(g => TM.test(g.home) && TM.test(g.away));
     return data;
   }

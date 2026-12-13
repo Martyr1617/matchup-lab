@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { lgamma, makeDist, project, fullWorkload, normName, propMean, PREDICTIVE_SPREAD, SNAP_BLEND, outcomeFloor, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, regRole, returnerReady, applyLiveStatuses } = require('../site/model');
+const { lgamma, makeDist, project, fullWorkload, normName, propMean, PREDICTIVE_SPREAD, SNAP_BLEND, outcomeFloor, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, regRole, returnerReady, applyLiveStatuses, applyChartTeams } = require('../site/model');
 
 function factors() {
   return { rush_att: 1, ypc: 1, rush_td: 1, pass_att: 1, comp_pct: 1, ypa: 1, pass_td: 1, int: 1 };
@@ -699,6 +699,36 @@ test('a game-day inactive tag zeroes the projection', () => {
   const pr = project(tagged, 6, 'ppr', e);
   assert.equal(pr.pts, 0);
   assert.equal(pr.sit, true);
+});
+
+test('a stale team tag follows the depth chart instead of a bye', () => {
+  const e = env();
+  e.data.meta = { next_week: 14 };
+  e.data.defense.TB = defense(22);
+  e.data.team_off.BAL = { pts_pg: 22 };
+  e.data.schedule[14] = [{ home: 'BAL', away: 'TB', id: 'gbal', spread_line: 2.5, total_line: 43.5, home_score: null, away_score: null }];
+  const brissett = { ...qb, id: '00-0033119', name: 'Jacoby Brissett', team: 'ARI' };
+  e.data.players = [brissett];
+  e.data.roles = { 14: { out: [], chart: { BAL: { QB: [brissett.id] } } } };
+  assert.equal(applyChartTeams(e.data), 1);
+  assert.equal(brissett.team, 'BAL');
+  const pr = project(brissett, 14, 'ppr', e);
+  assert.equal(pr.bye, false);
+  assert.equal(pr.opp, 'TB');
+  assert.ok(pr.pts > 0, pr.pts);
+  const bye = { ...qb, id: 'still-ari', name: 'Still Arizona', team: 'ARI' };
+  e.data.players = [bye];
+  assert.equal(applyChartTeams(e.data), 0);
+  assert.equal(bye.team, 'ARI');
+  assert.equal(project(bye, 14, 'ppr', e).bye, true);
+  const both = { ...qb, id: 'both', name: 'Listed Twice', team: 'ARI' };
+  e.data.players = [both];
+  e.data.roles[14].chart.ARI = { QB: ['both'] };
+  e.data.roles[14].chart.BAL.QB = ['both'];
+  assert.equal(applyChartTeams(e.data), 0);
+  assert.equal(both.team, 'ARI');
+  const app = fs.readFileSync(require('node:path').join(__dirname, '../site/app.js'), 'utf8');
+  assert.match(app, /applyChartTeams\(data\)/);
 });
 
 test('the regression cards use the playing-role filter', () => {
