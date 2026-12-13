@@ -18,14 +18,9 @@ def norm_team(team):
     return TEAM_NORM.get(text, text)
 
 
-def team_from_log(log, schedule):
-    """Team implied by who this player lined up against.
-
-    A week counts when the listed opponent is the other side of that week's
-    game. Two or more weeks, and 60 percent of them, have to agree.
-    """
-    votes = {}
-    seen = 0
+def implied_teams(log, schedule):
+    """(week, team) for each game whose opponent is on that week's slate."""
+    found = []
     for game in log or []:
         if not isinstance(game, dict) or game.get('prior'):
             continue
@@ -36,44 +31,147 @@ def team_from_log(log, schedule):
         slate = []
         if isinstance(schedule, dict):
             slate = schedule.get(wk) or schedule.get(str(wk)) or []
-        matched = False
+        team = ''
         for item in slate:
             if not isinstance(item, dict):
                 continue
             home, away = norm_team(item.get('home')), norm_team(item.get('away'))
             if opp == home and away:
-                votes[away] = votes.get(away, 0) + 1
-                matched = True
-            elif opp == away and home:
-                votes[home] = votes.get(home, 0) + 1
-                matched = True
-        if matched:
-            seen += 1
-    if seen < 2 or not votes:
+                team = away
+                break
+            if opp == away and home:
+                team = home
+                break
+        if team:
+            found.append((wk, team))
+    return found
+
+
+def team_from_log(log, schedule):
+    """Team implied by who this player lined up against.
+
+    A week counts when the listed opponent is the other side of that week's
+    game. Two or more weeks, and 60 percent of them, have to agree.
+    """
+    found = implied_teams(log, schedule)
+    if len(found) < 2:
         return ''
+    votes = {}
+    for _, team in found:
+        votes[team] = votes.get(team, 0) + 1
     best = max(votes, key=lambda team: (votes[team], team))
-    if votes[best] < seen * 0.6:
+    if votes[best] < len(found) * 0.6:
         return ''
     return best
 
 
-def reconcile_team(tagged, sleeper, log, schedule):
-    """Prefer the team the games show. Sleeper fills in only when he has not played.
+def recent_team(found, n=2):
+    """Team from the last n mapped games, when those games all agree."""
+    if len(found) < n:
+        return ''
+    tail = [team for _, team in found[-n:]]
+    if len(set(tail)) == 1:
+        return tail[0]
+    return ''
 
-    A stale Sleeper team must not overwrite a season that already happened.
-    A tag that does not match those games loses to the games. With no games,
-    Sleeper's current team replaces a stale tag.
+
+def _club(team):
+    text = norm_team(team)
+    if text.isalpha() and 2 <= len(text) <= 3:
+        return text
+    return ''
+
+
+def reconcile_team(tagged, sleeper, log, schedule, chart_team='', as_of_week=0):
+    """Current roster first, then the games, then Sleeper for a player who has not played.
+
+    The last two games beat a season-long majority, so a mid-season move does
+    not stay on the old club. When the depth chart and Sleeper name the same
+    new club and he has not played in the last completed week, that roster
+    wins: the move happened after the last box score. A Sleeper team by itself
+    still cannot overwrite games that already happened.
     """
-    tagged_n = norm_team(tagged)
-    sleeper_n = norm_team(sleeper)
-    if not (sleeper_n.isalpha() and 2 <= len(sleeper_n) <= 3):
-        sleeper_n = ''
-    inferred = team_from_log(log, schedule)
-    if inferred:
-        return inferred
+    tagged_n = _club(tagged)
+    sleeper_n = _club(sleeper)
+    chart_n = _club(chart_team)
+    found = implied_teams(log, schedule)
+    recent = recent_team(found)
+    season = team_from_log(log, schedule)
+    if chart_n and sleeper_n and chart_n == sleeper_n:
+        if not recent or recent == chart_n:
+            return chart_n
+        last_wk = 0
+        for wk, _ in found:
+            try:
+                last_wk = max(last_wk, int(wk))
+            except (TypeError, ValueError):
+                continue
+        # He played for the other club in the last completed week.
+        if not as_of_week or last_wk >= int(as_of_week):
+            return recent
+        return chart_n
+    if recent:
+        return recent
+    if season:
+        return season
     if sleeper_n:
         return sleeper_n
     return tagged_n
+
+
+def kickoff_utc(gameday, gametime):
+    """Eastern kickoff as a UTC timestamp. nflverse stores gametime in Eastern."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    if not isinstance(gameday, str) or len(gameday) < 10:
+        return None
+    clock = gametime.strip()[:5] if isinstance(gametime, str) and gametime.strip() else '12:00'
+    try:
+        local = datetime.strptime(gameday[:10] + ' ' + clock, '%Y-%m-%d %H:%M')
+    except ValueError:
+        return None
+    return pd.Timestamp(local.replace(tzinfo=ZoneInfo('America/New_York')))
+
+
+def latest_stamp_before(stamps, kickoff):
+    """Newest depth-chart time strictly before kickoff."""
+    best = None
+    if kickoff is None:
+        return None
+    for stamp in stamps:
+        if stamp < kickoff and (best is None or stamp > best):
+            best = stamp
+    return best
+
+
+def current_chart_teams(depth_path, max_age_days=14):
+    """gsis id to team on a depth chart from the last two weeks.
+
+    A row older than that is a club he has already left. Bye weeks still
+    publish a chart, so a player who will not play this week is included.
+    """
+    if not depth_path or not os.path.exists(depth_path) or os.path.getsize(depth_path) == 0:
+        return {}
+    try:
+        dc = pd.read_csv(depth_path, usecols=['dt', 'team', 'gsis_id', 'pos_abb'], low_memory=False)
+    except Exception as ex:
+        print('current depth teams unavailable', ex)
+        return {}
+    if not len(dc) or 'gsis_id' not in dc.columns:
+        return {}
+    dc = dc[dc.pos_abb.isin(SKILL_POS) & dc.gsis_id.notna()].copy()
+    dc['stamp'] = pd.to_datetime(dc.dt, utc=True, errors='coerce')
+    dc = dc[dc.stamp.notna()]
+    if not len(dc):
+        return {}
+    cutoff = dc.stamp.max() - pd.Timedelta(days=max_age_days)
+    dc = dc[dc.stamp >= cutoff].sort_values('stamp')
+    out = {}
+    for row in dc.groupby('gsis_id', as_index=False).tail(1).itertuples(index=False):
+        team = _club(row.team)
+        if team:
+            out[str(row.gsis_id)] = team
+    return out
 
 
 def attach_snap_share(players, snaps, pfr_to_gsis, cur_week, decay=0.7):
@@ -295,7 +393,8 @@ def write_priors_js(profiles, season, prior_year, path='site/priors.js'):
 def build_roles(games, injuries, depth_path, season):
     """Pregame depth-chart order and players ruled out, keyed by week.
 
-    The chart is the last daily depth chart strictly before that week's game.
+    The chart is the last depth chart strictly before that game's kickoff, so a
+    Sunday-morning roster still counts and a postgame chart does not.
     A missing or unreadable depth file returns {}. The publish check refuses
     that file, because a week with no chart lets a backup keep a starter line.
     """
@@ -336,13 +435,15 @@ def build_roles(games, injuries, depth_path, season):
     dc = dc[dc.pos_abb.isin(SKILL_POS) & dc.gsis_id.notna()].copy()
     if not len(dc):
         return roles
-    dc['day'] = dc.dt.astype(str).str.slice(0, 10)
-    dc = dc.sort_values('dt').groupby(['day', 'team', 'pos_abb', 'gsis_id'], as_index=False).tail(1)
+    dc['stamp'] = pd.to_datetime(dc.dt, utc=True, errors='coerce')
+    dc = dc[dc.stamp.notna()]
+    dc['team'] = dc.team.map(norm_team)
+    dc = dc.sort_values('stamp').groupby(['stamp', 'team', 'pos_abb', 'gsis_id'], as_index=False).tail(1)
     by_key = {}
-    days_by_team = {}
+    stamps_by_team = {}
     for row in dc.itertuples(index=False):
-        by_key.setdefault((row.team, row.pos_abb, row.day), []).append((row.pos_rank, str(row.gsis_id)))
-        days_by_team.setdefault(row.team, set()).add(row.day)
+        by_key.setdefault((row.team, row.pos_abb, row.stamp), []).append((row.pos_rank, str(row.gsis_id)))
+        stamps_by_team.setdefault(row.team, set()).add(row.stamp)
     if games is None:
         return roles
     for row in games.itertuples(index=False):
@@ -352,14 +453,15 @@ def build_roles(games, injuries, depth_path, season):
             continue
         if wk < 1 or wk > 18:
             continue
-        day = row.gameday if isinstance(row.gameday, str) else None
-        if not day:
+        gameday = row.gameday if isinstance(row.gameday, str) else None
+        if not gameday:
             continue
-        for team in (row.home_team, row.away_team):
-            days = sorted(d for d in days_by_team.get(team, ()) if d < day)
-            if not days:
+        gametime = row.gametime if 'gametime' in row._fields else None
+        kick = kickoff_utc(gameday, gametime)
+        for team in (norm_team(row.home_team), norm_team(row.away_team)):
+            last = latest_stamp_before(stamps_by_team.get(team, ()), kick)
+            if last is None:
                 continue
-            last = days[-1]
             bucket = roles.setdefault(str(wk), {'out': [], 'chart': {}})
             for pos in SKILL_POS:
                 ranked = by_key.get((team, pos, last))
@@ -703,6 +805,8 @@ def main():
         if cands and len(cands) == 1 and not cands[0]['ids'].get('sl'):
             cands[0]['ids']['sl'] = _s(sid)
     sl_by_id = {str(sid): sp_ for sid, sp_ in sl.items()}
+    chart_teams = current_chart_teams(D + 'depth_2026.csv')
+    print('depth teams', len(chart_teams))
     moved = 0
     for pl in players:
         sid = pl['ids'].get('sl')
@@ -712,7 +816,7 @@ def main():
             e = ids_by_gsis.get(pl['id'], {})
             if e.get('team'):
                 sp_ = {'team': e.get('team')}
-        nxt = reconcile_team(pl.get('team'), sp_.get('team'), pl.get('log'), schedule)
+        nxt = reconcile_team(pl.get('team'), sp_.get('team'), pl.get('log'), schedule, chart_teams.get(str(pl['id']), ''), CUR_WEEK)
         if nxt and nxt != pl.get('team'):
             pl['team'] = nxt
             moved += 1

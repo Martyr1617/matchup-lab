@@ -81,6 +81,38 @@
     return games.find(g => g.home === team || g.away === team) || null;
   }
 
+  // The week chart is the current roster. A stale team tag must not put a
+  // player on the old club's bye when he is listed on exactly one chart.
+  function applyChartTeams(data) {
+    if (!data || !Array.isArray(data.players)) return 0;
+    const week = data.meta && data.meta.next_week;
+    const roles = data.roles && (data.roles[String(week)] || data.roles[week]);
+    const chart = roles && roles.chart;
+    if (!chart) return 0;
+    const found = new Map();
+    for (const team of Object.keys(chart)) {
+      const posmap = chart[team] || {};
+      for (const pos of Object.keys(posmap)) {
+        for (const id of posmap[pos] || []) {
+          const key = String(id);
+          if (!found.has(key)) found.set(key, new Set());
+          found.get(key).add(team);
+        }
+      }
+    }
+    let n = 0;
+    for (const pl of data.players) {
+      const teams = found.get(String(pl.id));
+      if (!teams || teams.size !== 1) continue;
+      const team = [...teams][0];
+      if (team && team !== pl.team) {
+        pl.team = team;
+        n += 1;
+      }
+    }
+    return n;
+  }
+
   function leaguePts(env) {
     if (env._lgPts) return env._lgPts;
     const v = Object.values(env.data.defense).map(d => d.allowed.pts_pg).filter(Number.isFinite);
@@ -1185,5 +1217,5 @@
     return n;
   }
 
-  return { SCORING, lgamma, gammaP, makeDist, PREDICTIVE_SPREAD, SNAP_BLEND, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, DOUBTFUL_PLAY, project, fullWorkload, outcomeFloor, hurtStatus, thinRole, regRole, returnerReady, playChance, applyAvailability, applyLiveStatuses, gameFor, weatherAdj, describeWeather, vegasFor, propsFor, propMean, boomBust, matchupGrade, normName, blend };
+  return { SCORING, lgamma, gammaP, makeDist, PREDICTIVE_SPREAD, SNAP_BLEND, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, DOUBTFUL_PLAY, project, fullWorkload, outcomeFloor, hurtStatus, thinRole, regRole, returnerReady, playChance, applyAvailability, applyLiveStatuses, applyChartTeams, gameFor, weatherAdj, describeWeather, vegasFor, propsFor, propMean, boomBust, matchupGrade, normName, blend };
 });

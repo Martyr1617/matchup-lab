@@ -1,7 +1,9 @@
 name: Refresh Matchup Lab data
 on:
-  # A push of this file starts the chain. Merges from the GitHub app can open
-  # a workflow run, and they cannot call workflow_dispatch directly.
+# A push of this file starts the chain. Merges from the GitHub app can open
+# a workflow run, and they cannot call workflow_dispatch directly.
+# The rebuild also republishes player clubs, so a mid-season move is not
+# left on the old team's bye.
   push:
     branches: [main]
     paths:
