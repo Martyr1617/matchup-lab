@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { lgamma, makeDist, project, fullWorkload, normName, propMean, PREDICTIVE_SPREAD, SNAP_BLEND, outcomeFloor, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, regRole, returnerReady } = require('../site/model');
+const { lgamma, makeDist, project, fullWorkload, normName, propMean, PREDICTIVE_SPREAD, SNAP_BLEND, outcomeFloor, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, regRole, returnerReady, applyLiveStatuses } = require('../site/model');
 
 function factors() {
   return { rush_att: 1, ypc: 1, rush_td: 1, pass_att: 1, comp_pct: 1, ypa: 1, pass_td: 1, int: 1 };
@@ -587,6 +587,118 @@ test('a third running back behind healthy starters does not keep a starter line'
   assert.ok(deep.comps.ca < 5, 'deep carries ' + deep.comps.ca);
   assert.ok(lead.comps.ca > 12, 'lead carries ' + lead.comps.ca);
   assert.ok(deep.pts < lead.pts * 0.4, `${deep.pts} vs ${lead.pts}`);
+});
+
+test('a fill-in receiver or tight end does not keep the starter target share', () => {
+  const e = env();
+  const line = (pos, id, tg, lastTg, wk) => ({
+    id, name: id, pos, team: 'BUF', g: 8, cv: 0.45,
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca: 0, ry: 0, rtd: 0, tg, rc: tg * 0.65, rcy: tg * 8, rctd: 0.2 },
+    t: { pa: 0, py: 0, ptd: 0, int: 0, ca: 0, ry: 0, rtd: 0, tg: tg * 8, rc: tg * 5, rcy: tg * 64, rctd: 2, fl: 0, two: 0 },
+    log: [{ wk, tg: lastTg }],
+  });
+  const wr1 = line('WR', 'wr1', 9, 10, 5);
+  const wrFill = line('WR', 'wrfill', 9, 2, 5);
+  const te1 = line('TE', 'te1', 6, 7, 5);
+  const teFill = line('TE', 'tefill', 6, 1, 5);
+  e.data.roles = { 6: { out: [], chart: { BUF: { WR: ['wr1', 'wrfill'], TE: ['te1', 'tefill'] } } } };
+  e.data.players = [wr1, wrFill, te1, teFill];
+  const wr = project(wrFill, 6, 'ppr', e);
+  const lead = project(wr1, 6, 'ppr', e);
+  assert.ok(wr.comps.tg < 4, 'wr fill-in targets ' + wr.comps.tg);
+  assert.ok(lead.comps.tg > 6, 'wr starter targets ' + lead.comps.tg);
+  assert.ok(wr.pts < lead.pts, wr.pts + ' vs ' + lead.pts);
+  const te = project(teFill, 6, 'ppr', e);
+  const teLead = project(te1, 6, 'ppr', e);
+  assert.ok(te.comps.tg < 3.5, 'te fill-in targets ' + te.comps.tg);
+  assert.ok(teLead.comps.tg > 4, 'te starter targets ' + teLead.comps.tg);
+  assert.ok(te.pts < teLead.pts, te.pts + ' vs ' + teLead.pts);
+});
+
+test('a returning starter keeps his line, and a stale backup does not', () => {
+  const e = env();
+  const skill = (id, pos, team, tg, wk) => ({
+    id, name: id, pos, team, g: 6, cv: 0.45,
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca: 0, ry: 0, rtd: 0, tg, rc: tg * 0.6, rcy: tg * 8, rctd: 0.15 },
+    t: { pa: 0, py: 0, ptd: 0, int: 0, ca: 0, ry: 0, rtd: 0, tg: tg * 6, rc: tg * 4, rcy: tg * 48, rctd: 1, fl: 0, two: 0 },
+    log: [{ wk, tg }],
+  });
+  const back = skill('wr1', 'WR', 'BUF', 9, 1);
+  const active = skill('wr2', 'WR', 'BUF', 7, 5);
+  const dormant = skill('wr3', 'WR', 'BUF', 8, 1);
+  e.data.roles = { 6: { out: [], chart: { BUF: { WR: ['wr1', 'wr2', 'wr3'], QB: ['qb1'] } } } };
+  e.data.players = [back, active, dormant];
+  const returned = project(back, 6, 'ppr', e);
+  const buried = project(dormant, 6, 'ppr', e);
+  assert.ok(returned.comps.tg > 6, 'returning starter targets ' + returned.comps.tg);
+  assert.ok(buried.comps.tg < 4, 'dormant targets ' + buried.comps.tg);
+  assert.ok(buried.pts < returned.pts, buried.pts + ' vs ' + returned.pts);
+
+  const passer = (id, pa, wk) => ({
+    id, name: id, pos: 'QB', team: 'BUF', g: 4, cv: 0.4,
+    w: { pa, py: pa * 7, ptd: 1.2, int: 0.5, ca: 2, ry: 8, rtd: 0, tg: 0, rc: 0, rcy: 0, rctd: 0 },
+    t: { pa: pa * 4, py: pa * 28, ptd: 5, int: 2, ca: 8, ry: 32, rtd: 0, tg: 0, rc: 0, rcy: 0, rctd: 0, fl: 0, two: 0 },
+    log: [{ wk, pa }],
+  });
+  const listed = passer('qb1', 32, 5);
+  const stale = passer('rush', 28, 1);
+  const recent = passer('cousins', 34, 5);
+  e.data.players.push(listed, stale, recent);
+  const gone = project(stale, 6, 'ppr', e);
+  const still = project(recent, 6, 'ppr', e);
+  assert.ok(gone.comps.pa < 6, 'off-chart stale attempts ' + gone.comps.pa);
+  assert.ok(still.comps.pa > 20, 'recent off-chart starter ' + still.comps.pa);
+});
+
+test('a pass-attempt prop does not restore a backup quarterback', () => {
+  const e = seaWeek(charted, [darnold, lock]);
+  const plain = project(lock, 3, 'ppr', e);
+  assert.ok(plain.comps.pa < 6, plain.comps.pa);
+  const lifted = seaWeek(charted, [darnold, { ...lock, ids: { espn: 'lockespn' } }]);
+  lifted.market = {
+    week: 3,
+    props: { lockespn: { espn: 'lockespn', game: 'SEA@WAS', pass_att: { line: 32 } } },
+  };
+  const backup = lifted.data.players[1];
+  const propped = project(backup, 3, 'ppr', lifted);
+  assert.ok(propped.comps.pa < 6, 'propped backup attempts ' + propped.comps.pa);
+  assert.ok(Math.abs(propped.comps.pa - plain.comps.pa) < 0.4, `${propped.comps.pa} vs ${plain.comps.pa}`);
+});
+
+test('a committee back can still be lifted by a rush-attempt prop', () => {
+  const e = env();
+  e.data.roles = { 6: { out: [], chart: { BUF: { RB: ['rb1', 'rb2'] } } } };
+  const pack = (id, ca) => ({
+    id, name: id, pos: 'RB', team: 'BUF', g: 4, cv: 0.4, ids: { espn: id },
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca, ry: ca * 4, rtd: 0.3, tg: 2, rc: 1.4, rcy: 10, rctd: 0.05 },
+    t: { pa: 0, py: 0, ptd: 0, int: 0, ca: ca * 4, ry: ca * 16, rtd: 1, tg: 8, rc: 6, rcy: 40, rctd: 0, fl: 0, two: 0 },
+    log: [{ wk: 5, ca, tg: 2 }],
+  });
+  const rb1 = pack('rb1', 16);
+  const rb2 = pack('rb2', 11);
+  e.data.players = [rb1, rb2];
+  const plain = project(rb2, 6, 'ppr', e);
+  const propped = env();
+  propped.data.roles = e.data.roles;
+  propped.data.players = [rb1, rb2];
+  propped.market = { week: 6, props: { rb2: { espn: 'rb2', game: 'NYJ@BUF', rush_att: { line: 16 } } } };
+  const raised = project(rb2, 6, 'ppr', propped);
+  assert.ok(raised.comps.ca > plain.comps.ca + 1, `${raised.comps.ca} vs ${plain.comps.ca}`);
+});
+
+test('a game-day inactive tag zeroes the projection', () => {
+  const e = env();
+  e.data.meta = { next_week: 6 };
+  const tagged = { ...qb, id: 'qb-live' };
+  e.data.players = [tagged];
+  e.data.roles = { 6: { out: [], chart: { BUF: { QB: ['qb-live'] } } } };
+  const n = applyLiveStatuses(e.data, { '3918298': 'Inactive' });
+  assert.equal(n, 1);
+  assert.equal(tagged.sl_inj.status, 'Inactive');
+  assert.ok(e.data.roles['6'].out.includes('qb-live'));
+  const pr = project(tagged, 6, 'ppr', e);
+  assert.equal(pr.pts, 0);
+  assert.equal(pr.sit, true);
 });
 
 test('the regression cards use the playing-role filter', () => {

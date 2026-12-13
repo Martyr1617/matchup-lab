@@ -275,56 +275,118 @@
     return best;
   }
 
-  // The chart leader is healthy and just took the carries back. A fill-in whose
+  // Volume that says "he was the starter." A fill-in keeps this average after
+  // the real starter comes back unless we notice the handoff.
+  const LEAD_VOL = {
+    QB: { key: 'pa', avg: 18, lastMax: 8, gap: 10, cap: 8 },
+    RB: { key: 'ca', avg: 8, lastMax: 6, gap: 8, cap: 8 },
+    WR: { key: 'tg', avg: 6, lastMax: 4, gap: 3, cap: 6 },
+    TE: { key: 'tg', avg: 4.5, lastMax: 3, gap: 2, cap: 4.5 },
+  };
+  // Backup ceiling once the player is clearly not starting: off the chart, or
+  // charted but silent for a month while someone ahead is healthy.
+  const ABSENT_CAP = {
+    QB: { pa: 2.5, ca: 1.5 },
+    RB: { ca: 3, tg: 1.5 },
+    WR: { tg: 2.5 },
+    TE: { tg: 2 },
+  };
+
+  function roleChart(pl, week, data) {
+    const roles = data && data.roles && (data.roles[String(week)] || data.roles[week]);
+    if (!roles || !pl || !pl.team || pl.id == null) return null;
+    const chart = (((roles.chart || {})[pl.team] || {})[pl.pos] || []).map(String);
+    if (!chart.length) return null;
+    const id = String(pl.id);
+    const active = chart.find(pid => !chartGone(pid, week, data));
+    return { chart, id, on: chart.includes(id), active, leader: active ? playersById(data).get(active) : null };
+  }
+
+  // The chart leader is healthy and just took the job back. A fill-in whose
   // season average is still a starter line should not keep that workload.
   function lostLeadVolume(pl, week, data) {
-    if (!pl || pl.pos !== 'RB' || !data || pl.id == null) return null;
-    const roles = data.roles && (data.roles[String(week)] || data.roles[week]);
-    if (!roles || !pl.team) return null;
-    const chart = (((roles.chart || {})[pl.team] || {}).RB || []).map(String);
-    const id = String(pl.id);
-    if (!chart.includes(id)) return null;
-    const active = chart.find(pid => !chartGone(pid, week, data));
-    if (!active || active === id) return null;
-    const leader = playersById(data).get(active);
+    const spec = LEAD_VOL[pl && pl.pos];
+    if (!spec || !data) return null;
+    const ctx = roleChart(pl, week, data);
+    if (!ctx || !ctx.on || !ctx.active || ctx.active === ctx.id) return null;
+    const leader = ctx.leader;
     if (!leader || seasonTagged(leader)) return null;
-    const leadCa = Number((leader.w || {}).ca) || 0;
-    if (leadCa < 8) return null;
+    if ((Number((leader.w || {})[spec.key]) || 0) < spec.avg) return null;
     const last = lastPlayed(pl, week);
     const lastLead = lastPlayed(leader, week);
     if (!last || !lastLead) return null;
-    const avg = Number((pl.w || {}).ca) || 0;
-    const lastCa = Number(last.ca) || 0;
-    const leadLast = Number(lastLead.ca) || 0;
-    if (!(avg >= 8 && lastCa <= 6 && lastCa <= avg * 0.4 && leadLast >= lastCa + 8)) return null;
+    const avg = Number((pl.w || {})[spec.key]) || 0;
+    const lastV = Number(last[spec.key]) || 0;
+    const leadLast = Number(lastLead[spec.key]) || 0;
+    if (!(avg >= spec.avg && lastV <= spec.lastMax && lastV <= avg * 0.4 && leadLast >= lastV + spec.gap)) return null;
     const keep = 0.35;
-    return {
-      ca: keep * Math.min(avg, 8) + (1 - keep) * lastCa,
-      tg: keep * (Number((pl.w || {}).tg) || 0) + (1 - keep) * (Number(last.tg) || 0),
-    };
+    const out = {};
+    out[spec.key] = keep * Math.min(avg, spec.cap) + (1 - keep) * lastV;
+    if (pl.pos === 'RB') out.tg = keep * (Number((pl.w || {}).tg) || 0) + (1 - keep) * (Number(last.tg) || 0);
+    return out;
   }
 
   function applyLostLead(pl, w, week, data) {
     const reset = lostLeadVolume(pl, week, data);
     if (!reset) return w;
-    w.ca = Math.min(Number(w.ca) || 0, reset.ca);
-    w.tg = Math.min(Number(w.tg) || 0, reset.tg);
+    for (const key of Object.keys(reset)) w[key] = Math.min(Number(w[key]) || 0, reset[key]);
     return w;
   }
 
-  // Not on the depth chart, and no game in the last three weeks. The old
-  // carry average is a role he no longer has.
-  function applyStaleChart(pl, w, week, data) {
-    if (!pl || pl.pos !== 'RB' || !data || pl.id == null || !pl.team) return w;
-    const roles = data.roles && (data.roles[String(week)] || data.roles[week]);
-    if (!roles) return w;
-    const chart = (((roles.chart || {})[pl.team] || {}).RB || []).map(String);
-    if (!chart.length || chart.includes(String(pl.id))) return w;
+  // Off the depth chart, or charted behind a healthy starter, and no game in
+  // the last three weeks. The old average is a job he is not playing.
+  // Running backs off the chart are always capped. Other positions are capped
+  // only when that average is still a starter line, so a real starter the
+  // chart missed (and who played recently) is left alone.
+  function absentCap(pl, week, data) {
+    const cap = ABSENT_CAP[pl && pl.pos];
+    const spec = LEAD_VOL[pl && pl.pos];
+    if (!cap || !spec) return null;
+    const ctx = roleChart(pl, week, data);
+    if (!ctx || (ctx.on && ctx.active === ctx.id)) return null;
     const last = lastPlayed(pl, week);
-    if (last && Number(last.wk) > week - 4) return w;
-    w.ca = Math.min(Number(w.ca) || 0, 3);
-    w.tg = Math.min(Number(w.tg) || 0, 1.5);
+    const offChart = !ctx.on;
+    // No game log is not proof he stopped playing. Only an old log is.
+    // An off-chart running back with no log still loses the old carry line.
+    if (!last) return offChart && pl.pos === 'RB' ? cap : null;
+    if (Number(last.wk) > week - 4) return null;
+    if (offChart && pl.pos === 'RB') return cap;
+    const avg = Number((pl.w || {})[spec.key]) || 0;
+    if (avg < spec.avg) return null;
+    return cap;
+  }
+
+  function applyAbsentBackup(pl, w, week, data) {
+    const cap = absentCap(pl, week, data);
+    if (!cap) return w;
+    for (const key of Object.keys(cap)) w[key] = Math.min(Number(w[key]) || 0, cap[key]);
     return w;
+  }
+
+  // Caps a posted prop is not allowed to undo. The mild RB2 carry cap stays
+  // in front of the prop blend so a real committee back can still be lifted.
+  function strictBackupCaps(pl, week, data) {
+    const caps = {};
+    const lost = lostLeadVolume(pl, week, data);
+    if (lost) {
+      for (const key of Object.keys(lost)) caps[key] = lost[key];
+    }
+    const absent = absentCap(pl, week, data);
+    if (absent) {
+      for (const key of Object.keys(absent)) caps[key] = Math.min(caps[key] == null ? absent[key] : caps[key], absent[key]);
+    }
+    const depth = depthCaps(pl, week, data);
+    if (depth && pl.pos === 'QB') {
+      for (const key of Object.keys(depth)) caps[key] = Math.min(caps[key] == null ? depth[key] : caps[key], depth[key]);
+    }
+    if (depth && pl.pos === 'RB' && depth.ca === 3) {
+      caps.ca = Math.min(caps.ca == null ? 3 : caps.ca, 3);
+      if (depth.tg != null) caps.tg = Math.min(caps.tg == null ? depth.tg : caps.tg, depth.tg);
+    }
+    if (depth && (pl.pos === 'WR' || pl.pos === 'TE') && depth.tg != null) {
+      caps.tg = Math.min(caps.tg == null ? depth.tg : caps.tg, depth.tg);
+    }
+    return Object.keys(caps).length ? caps : null;
   }
 
   function priorWeighted(mate, week, key, tune) {
@@ -711,7 +773,7 @@
     // Snap share can put a backup's old starter volume back. The depth chart,
     // and a lead job that already went back to the starter, win.
     applyLostLead(pl, w, week, D);
-    applyStaleChart(pl, w, week, D);
+    applyAbsentBackup(pl, w, week, D);
     const caps = depthCaps(pl, week, D);
     if (caps) {
       for (const key of Object.keys(caps)) w[key] = Math.min(Number(w[key]) || 0, caps[key]);
@@ -818,7 +880,18 @@
       }
       if (propUsed.length) {
         mktPts = ptsOf(M);
+        const before = {};
+        for (const k of Object.keys(C)) before[k] = C[k];
         for (const k of new Set(propUsed.concat(propUsed.includes('pa') ? ['ptd', 'int'] : []))) C[k] = 0.5 * C[k] + 0.5 * M[k];
+        // A posted attempt line cannot put a backup's old starter volume back.
+        const held = strictBackupCaps(pl, week, D);
+        if (held) {
+          const groups = { pa: ['pa', 'py', 'ptd', 'int'], ca: ['ca', 'ry', 'rtd'], tg: ['tg', 'rc', 'rcy', 'rctd'] };
+          for (const key of Object.keys(groups)) {
+            if (held[key] == null || !(C[key] > before[key])) continue;
+            for (const g of groups[key]) C[g] = before[g];
+          }
+        }
         const dlt = mktPts - modelPts;
         if (Math.abs(dlt) >= 2 && Math.abs(dlt) / Math.max(modelPts, 1) >= 0.15) diverge = dlt > 0 ? 'higher' : 'lower';
       }
@@ -1091,5 +1164,26 @@
     return n;
   }
 
-  return { SCORING, lgamma, gammaP, makeDist, PREDICTIVE_SPREAD, SNAP_BLEND, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, DOUBTFUL_PLAY, project, fullWorkload, outcomeFloor, hurtStatus, thinRole, regRole, returnerReady, playChance, applyAvailability, gameFor, weatherAdj, describeWeather, vegasFor, propsFor, propMean, boomBust, matchupGrade, normName, blend };
+  // ESPN's fantasy list reports game-day Inactive along with Out and IR.
+  // Those rows have to reach playChance, not only the injury label.
+  function applyLiveStatuses(data, byEspn) {
+    if (!data || !byEspn || !Array.isArray(data.players)) return 0;
+    const week = String(data.meta && data.meta.next_week);
+    if (!data.roles) data.roles = {};
+    const roles = data.roles[week] || (data.roles[week] = { out: [], chart: {} });
+    const out = new Set((roles.out || []).map(String));
+    let n = 0;
+    for (const pl of data.players) {
+      const espn = pl.ids && pl.ids.espn != null ? byEspn[String(pl.ids.espn)] : null;
+      if (!espn || !LIVE_SIT.test(String(espn))) continue;
+      const prev = pl.sl_inj && pl.sl_inj.status;
+      pl.sl_inj = { status: String(espn), body: (pl.sl_inj && pl.sl_inj.body) || null };
+      out.add(String(pl.id));
+      if (prev !== String(espn)) n += 1;
+    }
+    roles.out = Array.from(out);
+    return n;
+  }
+
+  return { SCORING, lgamma, gammaP, makeDist, PREDICTIVE_SPREAD, SNAP_BLEND, HEALTHY_SPREAD, ROLE_FLOOR_N, FULL_WORK_GAP, FULL_WORK_RATIO, DOUBTFUL_PLAY, project, fullWorkload, outcomeFloor, hurtStatus, thinRole, regRole, returnerReady, playChance, applyAvailability, applyLiveStatuses, gameFor, weatherAdj, describeWeather, vegasFor, propsFor, propMean, boomBust, matchupGrade, normName, blend };
 });

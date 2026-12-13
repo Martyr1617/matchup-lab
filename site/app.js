@@ -539,7 +539,7 @@
     return pl.headshot ? `<img class="${cls}" src="${esc(pl.headshot)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls || 'avatar'}'}))">` : `<span class="${cls || 'avatar'}"></span>`;
   }
   // ---------- Injury status (live ESPN feed when available, weekly snapshot otherwise) ----------
-  const OUT_STATUS = /^(out|ir|injured reserve|injury reserve|pup|sus|suspended|suspension|doubtful|na|cov)$/i;
+  const OUT_STATUS = /^(out|ir|injured reserve|injury reserve|pup|sus|suspended|suspension|doubtful|inactive|na|cov)$/i;
   const pretty = s => String(s).replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).replace(/^Ir$/, 'IR');
   function injuryOf(pl) {
     const sl = pl.sl_inj && pl.sl_inj.status ? { status: pretty(pl.sl_inj.status), injury: pl.sl_inj.body || null } : null;
@@ -678,6 +678,7 @@
       if (Object.keys(map).length < 5) return; // sanity check
       state.liveInj = map;
       state.liveInjAt = new Date();
+      if (window.MLModel.applyLiveStatuses) window.MLModel.applyLiveStatuses(state.data, map);
       rerender();
     } catch (e) { /* fall back to weekly snapshot */ }
   }

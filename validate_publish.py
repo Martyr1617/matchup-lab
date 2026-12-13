@@ -53,6 +53,19 @@ def validate(data, now=None, max_age_hours=6):
     absent = [key for key in EXPECTED_AVAIL if key not in avail]
     if absent:
         errors.append('avail flags missing: ' + ', '.join(absent))
+    # Bye weeks omit clubs with no game. An empty chart means the depth file
+    # failed and backups would keep a starter's volume.
+    if isinstance(week, int):
+        roles = (data.get('roles') or {}).get(str(week)) or {}
+        chart = roles.get('chart') or {}
+        covered = 0
+        for team, pos in chart.items():
+            if team not in TEAMS or not isinstance(pos, dict):
+                continue
+            if pos.get('QB') or pos.get('RB') or pos.get('WR'):
+                covered += 1
+        if covered < 24:
+            errors.append(f'depth chart covers {covered} teams in week {week}')
     return errors
 
 

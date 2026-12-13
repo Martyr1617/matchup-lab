@@ -296,7 +296,8 @@ def build_roles(games, injuries, depth_path, season):
     """Pregame depth-chart order and players ruled out, keyed by week.
 
     The chart is the last daily depth chart strictly before that week's game.
-    A missing or unreadable depth file returns {} so projections stay unchanged.
+    A missing or unreadable depth file returns {}. The publish check refuses
+    that file, because a week with no chart lets a backup keep a starter line.
     """
     if not depth_path or not os.path.exists(depth_path) or os.path.getsize(depth_path) == 0:
         return {}

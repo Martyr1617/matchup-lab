@@ -5,11 +5,13 @@ from validate_publish import EXPECTED_AVAIL, TEAMS, mark_market_stale, validate
 
 
 def _ok():
+    teams = list(TEAMS)[:28]
     return {
         'players': [{'id': i} for i in range(201)],
         'meta': {'next_week': 6, 'generated': '2026-10-14 11:00 UTC'},
         'defense': {tm: {} for tm in TEAMS},
         'avail': {key: True for key in EXPECTED_AVAIL},
+        'roles': {'6': {'out': [], 'chart': {tm: {'QB': ['q'], 'RB': ['r']} for tm in teams}}},
     }
 
 
@@ -36,6 +38,10 @@ def test_next_week_generated_defense_and_avail():
     blind = _ok()
     blind['avail'] = {'pbp': True}
     assert any('avail flags' in err for err in validate(blind, now=NOW))
+
+    empty = _ok()
+    empty['roles'] = {'6': {'out': [], 'chart': {}}}
+    assert any('depth chart' in err for err in validate(empty, now=NOW))
 
 
 def test_stale_market_keeps_the_lines():
