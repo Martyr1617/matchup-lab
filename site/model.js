@@ -266,6 +266,67 @@
     return rows;
   }
 
+  function lastPlayed(pl, week) {
+    let best = null;
+    for (const g of (pl && pl.log) || []) {
+      if (!g || g.prior || !(Number(g.wk) < week)) continue;
+      if (!best || Number(g.wk) > Number(best.wk)) best = g;
+    }
+    return best;
+  }
+
+  // The chart leader is healthy and just took the carries back. A fill-in whose
+  // season average is still a starter line should not keep that workload.
+  function lostLeadVolume(pl, week, data) {
+    if (!pl || pl.pos !== 'RB' || !data || pl.id == null) return null;
+    const roles = data.roles && (data.roles[String(week)] || data.roles[week]);
+    if (!roles || !pl.team) return null;
+    const chart = (((roles.chart || {})[pl.team] || {}).RB || []).map(String);
+    const id = String(pl.id);
+    if (!chart.includes(id)) return null;
+    const active = chart.find(pid => !chartGone(pid, week, data));
+    if (!active || active === id) return null;
+    const leader = playersById(data).get(active);
+    if (!leader || seasonTagged(leader)) return null;
+    const leadCa = Number((leader.w || {}).ca) || 0;
+    if (leadCa < 8) return null;
+    const last = lastPlayed(pl, week);
+    const lastLead = lastPlayed(leader, week);
+    if (!last || !lastLead) return null;
+    const avg = Number((pl.w || {}).ca) || 0;
+    const lastCa = Number(last.ca) || 0;
+    const leadLast = Number(lastLead.ca) || 0;
+    if (!(avg >= 8 && lastCa <= 6 && lastCa <= avg * 0.4 && leadLast >= lastCa + 8)) return null;
+    const keep = 0.35;
+    return {
+      ca: keep * Math.min(avg, 8) + (1 - keep) * lastCa,
+      tg: keep * (Number((pl.w || {}).tg) || 0) + (1 - keep) * (Number(last.tg) || 0),
+    };
+  }
+
+  function applyLostLead(pl, w, week, data) {
+    const reset = lostLeadVolume(pl, week, data);
+    if (!reset) return w;
+    w.ca = Math.min(Number(w.ca) || 0, reset.ca);
+    w.tg = Math.min(Number(w.tg) || 0, reset.tg);
+    return w;
+  }
+
+  // Not on the depth chart, and no game in the last three weeks. The old
+  // carry average is a role he no longer has.
+  function applyStaleChart(pl, w, week, data) {
+    if (!pl || pl.pos !== 'RB' || !data || pl.id == null || !pl.team) return w;
+    const roles = data.roles && (data.roles[String(week)] || data.roles[week]);
+    if (!roles) return w;
+    const chart = (((roles.chart || {})[pl.team] || {}).RB || []).map(String);
+    if (!chart.length || chart.includes(String(pl.id))) return w;
+    const last = lastPlayed(pl, week);
+    if (last && Number(last.wk) > week - 4) return w;
+    w.ca = Math.min(Number(w.ca) || 0, 3);
+    w.tg = Math.min(Number(w.tg) || 0, 1.5);
+    return w;
+  }
+
   function priorWeighted(mate, week, key, tune) {
     const decay = tune && tune.decay != null ? tune.decay : ROLE_DECAY;
     const perGame = !!(tune && tune.perGame);
@@ -647,7 +708,10 @@
       if (pl.pos === 'RB') { w.ca = mix(w.ca, s.ca); w.tg = mix(w.tg, s.tg); }
       if (pl.pos === 'WR' || pl.pos === 'TE') w.tg = mix(w.tg, s.tg);
     }
-    // Snap share can put a backup's old starter volume back. The depth chart wins.
+    // Snap share can put a backup's old starter volume back. The depth chart,
+    // and a lead job that already went back to the starter, win.
+    applyLostLead(pl, w, week, D);
+    applyStaleChart(pl, w, week, D);
     const caps = depthCaps(pl, week, D);
     if (caps) {
       for (const key of Object.keys(caps)) w[key] = Math.min(Number(w[key]) || 0, caps[key]);
@@ -738,6 +802,14 @@
       if (pm.pass_att && pm.pass_att.line != null) {
         const r0 = propMean(pm.pass_att, false) / Math.max(C.pa, 1); M.pa = C.pa * r0; propUsed.push('pa');
         if (!pm.pass_yds) { M.py = C.py * r0; } M.ptd = C.ptd * r0; M.int = C.int * r0;
+      }
+      if (pm.rush_att && pm.rush_att.line != null && (pl.pos === 'RB' || pl.pos === 'QB')) {
+        const r0 = propMean(pm.rush_att, false) / Math.max(C.ca, 0.5);
+        M.ca = C.ca * r0;
+        M.rtd = C.rtd * r0;
+        if (!pm.rush_yds) M.ry = C.ry * r0;
+        propUsed.push('ca');
+        propUsed.push('rtd');
       }
       if (pm.atd && pm.atd.p > 0 && pm.atd.p < 0.95) {
         const lam = -Math.log(1 - pm.atd.p);

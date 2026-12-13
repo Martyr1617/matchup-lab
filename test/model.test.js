@@ -517,6 +517,58 @@ test('an injured starter hands his carries to the next back, and a healthy start
   assert.ok(healthyEnv.data.roles[6].out.includes('starter'));
 });
 
+test('a fill-in does not keep the starter workload after the lead back returns', () => {
+  const e = env();
+  e.data.defense.KC = defense(22);
+  e.data.defense.IND = defense(22);
+  e.data.defense.CIN = defense(22);
+  e.data.schedule[6].push(
+    { home: 'KC', away: 'CIN', id: 'gkc', spread_line: 3, total_line: 45, home_score: null, away_score: null },
+    { home: 'PHI', away: 'IND', id: 'gphi', spread_line: 1, total_line: 46, home_score: null, away_score: null },
+  );
+  e.data.team_off.KC = { pts_pg: 24 };
+  e.data.team_off.PHI = { pts_pg: 24 };
+  e.data.roles = { 6: { out: [], chart: { KC: { RB: ['walker', 'emmett'] }, PHI: { RB: ['saquon'] } } } };
+  const totals = (ca, tg) => ({
+    pa: 0, py: 0, ptd: 0, int: 0, ca: ca * 8, ry: ca * 8 * 4.4, rtd: 3, tg: tg * 8, rc: tg * 8 * 0.75, rcy: tg * 8 * 7, rctd: 1, fl: 1, two: 0,
+  });
+  const walker = {
+    id: 'walker', name: 'Kenneth Walker III', pos: 'RB', team: 'KC', g: 8, cv: 0.45,
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca: 18, ry: 80, rtd: 0.6, tg: 3, rc: 2, rcy: 16, rctd: 0.1 },
+    t: totals(18, 3),
+    log: [{ wk: 5, ca: 20, tg: 3, ppr: 18 }],
+  };
+  const emmett = {
+    id: 'emmett', name: 'Emmett Johnson', pos: 'RB', team: 'KC', g: 8, cv: 0.5,
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca: 12, ry: 55, rtd: 0.4, tg: 4, rc: 3.2, rcy: 36, rctd: 0.15 },
+    t: totals(12, 4),
+    log: [2, 3, 4].map(wk => ({ wk, ca: 20, tg: 5, ppr: 22 })).concat([{ wk: 5, ca: 1, tg: 3, ppr: 6 }]),
+    snapImplied: { pa: 0, ca: 14, tg: 4 },
+  };
+  const saquon = {
+    id: 'saquon', name: 'Saquon Barkley', pos: 'RB', team: 'PHI', g: 8, cv: 0.45,
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca: 11, ry: 55, rtd: 0.4, tg: 1, rc: 0.6, rcy: 5, rctd: 0.05 },
+    t: totals(11, 1),
+    log: [{ wk: 5, ca: 13, tg: 1, ppr: 18 }],
+  };
+  e.data.players = [walker, emmett, saquon];
+  const fillIn = project(emmett, 6, 'ppr', e);
+  const starter = project(saquon, 6, 'ppr', e);
+  assert.ok(fillIn.comps.ca < 5, 'fill-in carries ' + fillIn.comps.ca);
+  assert.ok(fillIn.comps.tg < 3.6, 'fill-in targets ' + fillIn.comps.tg);
+  assert.ok(fillIn.pts < starter.pts, fillIn.pts + ' vs ' + starter.pts);
+  const gone = {
+    id: 'pierce', name: 'Dameon Pierce', pos: 'RB', team: 'PHI', g: 3, cv: 0.5,
+    w: { pa: 0, py: 0, ptd: 0, int: 0, ca: 13, ry: 55, rtd: 0.3, tg: 3, rc: 2, rcy: 14, rctd: 0.1 },
+    t: totals(13, 3),
+    log: [{ wk: 2, ca: 12, tg: 2, ppr: 12 }],
+  };
+  e.data.players.push(gone);
+  const stale = project(gone, 6, 'ppr', e);
+  assert.ok(stale.comps.ca < 4, 'off-chart carries ' + stale.comps.ca);
+  assert.ok(stale.pts < starter.pts, stale.pts + ' vs ' + starter.pts);
+});
+
 test('a third running back behind healthy starters does not keep a starter line', () => {
   const e = env();
   e.data.roles = { 6: { out: [], chart: { BUF: { RB: ['rb1', 'rb2', 'rb3'] } } } };
